@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#141a2e">
+<title>KartenDex</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141a2e;--bg2:#1d2540;--bg3:#283255;--ink:#f4f1ea;--mut:#9aa3c0;--red:#e63946;--gold:#ffcb3d;--ok:#3ccf91}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 Rubik,system-ui,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--bg3);font-weight:500}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.pri{background:var(--red);color:#fff;font-weight:700}
+button.gold{background:var(--gold);color:#141a2e;font-weight:700}
+button:disabled{opacity:.5}
+input,select{background:var(--bg2);border:1px solid var(--bg3);border-radius:12px;min-height:44px;padding:0 12px;font-size:16px;width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:var(--bg)}
+header h1{margin:0;font-size:22px;font-weight:800;letter-spacing:-.01em}
+header h1 span{color:var(--red)}
+.worth{text-align:right;line-height:1.15}
+.worth b{display:block;font-size:20px;color:var(--gold);white-space:nowrap}
+.worth small{color:var(--mut);font-size:13px;white-space:nowrap}
+main{padding:0 16px calc(90px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+.view{display:none}.view.on{display:block}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg2);border-top:1px solid var(--bg3);padding-bottom:env(safe-area-inset-bottom)}
+nav button{background:none;border-radius:0;min-height:60px;color:var(--mut);font-size:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+nav button.on{color:var(--ink)}
+nav svg{width:24px;height:24px}
+nav button.on svg{color:var(--red)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Karten<span>Dex</span></h1>
+  <div class="worth"><b id="hdrEur">0,00 €</b><small id="hdrSub">0 Karten · 0 kr</small></div>
+</header>
+<main>
+
+<!-- ================= SCANNEN ================= -->
+<style>
+.cam{position:relative;width:100%;aspect-ratio:3/4;max-height:62vh;border-radius:20px;overflow:hidden;background:#0a0e1a;margin:4px auto 12px}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.guide{position:absolute;left:50%;top:50%;height:86%;aspect-ratio:63/88;transform:translate(-50%,-50%);border-radius:14px;box-shadow:0 0 0 999px rgba(10,14,26,.55);border:3px solid var(--ink)}
+.guide.hit{border-color:var(--ok)}
+.guide i{position:absolute;left:4%;right:4%;border:2px dashed rgba(255,203,61,.8);border-radius:6px}
+.guide .n{top:2%;height:10%}.guide .b{bottom:1.5%;height:11%}
+.guide em{position:absolute;left:0;right:0;font-style:normal;text-align:center;font-size:12px;color:var(--gold)}
+.guide .n+em{top:13%}.guide .b+em{bottom:13%}
+.camoff{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:var(--mut)}
+.scan-line{position:absolute;left:0;right:0;height:3px;background:var(--red);box-shadow:0 0 12px var(--red);top:0;display:none;animation:sweep 1.4s ease-in-out infinite alternate}
+.busy .scan-line{display:block}
+@keyframes sweep{to{top:calc(100% - 3px)}}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1 1 auto}
+.big{min-height:56px;font-size:18px}
+.status{min-height:24px;margin:10px 2px;color:var(--mut);font-size:15px}
+.status.err{color:#ff8a93}.status.ok{color:var(--ok)}
+.toggle{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:15px;flex:0 0 auto}
+.toggle input{width:22px;min-height:22px;accent-color:var(--red)}
+.manual{display:flex;gap:8px;margin-top:14px}
+.manual input{flex:1}
+.manual button{flex:none}
+.hint{color:var(--mut);font-size:14px;margin:14px 2px 0}
+</style>
+<section class="view on" id="vScan">
+  <div class="cam" id="cam">
+    <video id="video" playsinline muted></video>
+    <div class="guide" id="guide"><i class="n"></i><em>Name</em><i class="b"></i><em>Nummer z. B. 025/165</em><div class="scan-line"></div></div>
+    <div class="camoff" id="camOff">
+      <p>Kamera ist aus. Halte die Karte gerade in den Rahmen, bei gutem Licht und ohne Spiegelung.</p>
+      <button class="pri" id="btnCam">Kamera starten</button>
+    </div>
+  </div>
+  <div class="row">
+    <button class="pri big" id="btnScan" disabled>Karte scannen</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="btnTorch" hidden>Licht an</button>
+    <button id="btnPhoto">Foto aufnehmen</button>
+    <label class="toggle"><input type="checkbox" id="autoScan"> Auto-Scan</label>
+  </div>
+  <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+  <div class="status" id="status"></div>
+  <form class="manual" id="manualForm">
+    <input id="manualQ" placeholder="z. B. Pikachu 25/165" autocomplete="off">
+    <button type="submit">Suchen</button>
+  </form>
+  <p class="hint">Am zuverlässigsten ist die Nummer unten auf der Karte. Wenn mehrere Karten passen, tippst du einfach die richtige an.</p>
+</section>
+
+<!-- ================= TREFFER-SHEET ================= -->
+<style>
+.sheet{position:fixed;inset:0;z-index:20;display:none;background:rgba(5,8,16,.7)}
+.sheet.on{display:block}
+.sheet .pane{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--bg2);border-radius:22px 22px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+.sheet h2{margin:4px 0 12px;font-size:20px}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.cand{background:var(--bg);border-radius:14px;padding:8px;text-align:left;display:flex;flex-direction:column;gap:6px;min-height:0;border:2px solid transparent}
+.cand.sel{border-color:var(--gold)}
+.cand img,.det img{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:8px;background:var(--bg3)}
+.cand b{font-size:14px;line-height:1.2}
+.cand small{color:var(--mut);font-size:13px;line-height:1.2}
+.cand .p{color:var(--gold);font-weight:700;font-size:14px}
+.det{display:grid;grid-template-columns:140px 1fr;gap:14px;align-items:start}
+.det h3{margin:0 0 4px;font-size:20px;line-height:1.15}
+.det .meta{color:var(--mut);font-size:14px}
+.price{font-size:30px;font-weight:800;color:var(--gold);margin:8px 0 0;line-height:1.1}
+.price small{display:block;font-size:14px;font-weight:400;color:var(--mut)}
+.pt{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+.pt td{padding:3px 0;border-bottom:1px solid var(--bg3)}.pt td:last-child{text-align:right;white-space:nowrap}
+.f2{display:grid;grid-template-columns:1fr 110px;gap:8px;margin-top:14px}
+label.l{font-size:13px;color:var(--mut);display:block;margin-bottom:4px}
+@media(max-width:420px){.det{grid-template-columns:110px 1fr}.price{font-size:24px}}
+</style>
+<div class="sheet" id="sheet">
+  <div class="pane" id="pane"></div>
+</div>
+
+<!-- ================= SAMMLUNG ================= -->
+<style>
+.sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 14px}
+.sum div{background:var(--bg2);border-radius:14px;padding:12px}
+.sum b{display:block;font-size:20px;white-space:nowrap}
+.sum small{color:var(--mut);font-size:13px}
+.tools{display:grid;grid-template-columns:1fr 150px;gap:8px;margin-bottom:12px}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center;background:var(--bg2);border-radius:14px;padding:8px}
+.item img{width:64px;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:var(--bg3)}
+.item b{display:block;font-size:16px;line-height:1.2}
+.item small{display:block;color:var(--mut);font-size:13px;line-height:1.3}
+.item .v{text-align:right}
+.item .v b{color:var(--gold);white-space:nowrap}
+.qty{display:flex;align-items:center;gap:4px;margin-top:6px;justify-content:flex-end}
+.qty button{min-height:36px;min-width:36px;padding:0;border-radius:10px}
+.qty span{min-width:24px;text-align:center;font-weight:700}
+.empty{text-align:center;color:var(--mut);padding:40px 16px}
+.foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.foot>*{flex:1 1 140px}
+@media(max-width:420px){.sum b{font-size:17px}.item{grid-template-columns:52px 1fr auto}.item img{width:52px}}
+</style>
+<section class="view" id="vColl">
+  <div class="sum">
+    <div><small>Karten</small><b id="sCount">0</b></div>
+    <div><small>Wert (€)</small><b id="sEur">0 €</b></div>
+    <div><small>Wert (kr)</small><b id="sDkk">0 kr</b></div>
+  </div>
+  <div class="tools">
+    <input id="filter" placeholder="In Sammlung suchen" autocomplete="off">
+    <select id="sort">
+      <option value="val">Wert ↓</option>
+      <option value="new">Neueste</option>
+      <option value="name">Name A–Z</option>
+      <option value="set">Set</option>
+    </select>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="foot">
+    <button class="gold" id="btnRefresh">Preise aktualisieren</button>
+    <button id="btnExport">Backup speichern</button>
+    <button id="btnImport">Backup laden</button>
+  </div>
+  <input type="file" id="importIn" accept="application/json,.json" hidden>
+  <div class="status" id="collStatus"></div>
+</section>
+
+<!-- ================= EINSTELLUNGEN ================= -->
+<style>
+.set{display:flex;flex-direction:column;gap:16px;margin-top:6px}
+.set p{color:var(--mut);font-size:14px;margin:4px 0 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+</style>
+<section class="view" id="vSet">
+  <div class="set">
+    <div>
+      <label class="l" for="lang">Sprache deiner Karten</label>
+      <select id="lang">
+        <option value="en">Englisch</option>
+        <option value="de">Deutsch</option>
+        <option value="fr">Französisch</option>
+        <option value="it">Italienisch</option>
+        <option value="es">Spanisch</option>
+        <option value="pt">Portugiesisch</option>
+      </select>
+      <p>Bestimmt, in welcher Datenbank-Sprache gesucht wird (z. B. „Glurak“ statt „Charizard“). Fehlen Preise, werden die der englischen Karte genommen.</p>
+    </div>
+    <div>
+      <label class="l" for="pmode">Welcher Preis zählt als Wert?</label>
+      <select id="pmode">
+        <option value="trend">Cardmarket Trendpreis</option>
+        <option value="avg30">Cardmarket Ø 30 Tage</option>
+        <option value="avg">Cardmarket Ø Verkaufspreis</option>
+        <option value="low">Cardmarket Ab-Preis (niedrigster)</option>
+        <option value="tcg">TCGplayer Marktpreis (USD)</option>
+      </select>
+      <p>Cardmarket ist der Markt in Europa und passt für Dänemark am besten.</p>
+    </div>
+    <div class="two">
+      <div><label class="l" for="eurDkk">1 € in kr</label><input id="eurDkk" type="number" step="0.01" inputmode="decimal"></div>
+      <div><label class="l" for="usdEur">1 $ in €</label><input id="usdEur" type="number" step="0.01" inputmode="decimal"></div>
+    </div>
+    <p>Preisdaten: TCGdex (Cardmarket und TCGplayer, täglich aktualisiert). Die Preise gelten für Karten in gutem Zustand (Near Mint); gradete Karten (PSA usw.) sind nicht enthalten.</p>
+    <button id="btnClear">Sammlung komplett löschen</button>
+  </div>
+</section>
+</main>
+
+<nav>
+  <button class="on" data-v="vScan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Scannen</button>
+  <button data-v="vColl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="3" width="12" height="16" rx="2"/><path d="M5 6v13a2 2 0 0 0 2 2h9"/></svg>Sammlung</button>
+  <button data-v="vSet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Einstellungen</button>
+</nav>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+{
+const API = 'https://api.tcgdex.net/v2/';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- Speicher ----------
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+const S = Object.assign({lang:'en', pmode:'trend', eurDkk:7.46, usdEur:0.86}, store.get('kd_settings', {}));
+let coll = store.get('kd_coll', []);
+const saveColl = () => { store.set('kd_coll', coll); render(); };
+const saveSet = () => store.set('kd_settings', S);
+
+// ---------- Format ----------
+const fEur = v => v == null ? '–' : v.toLocaleString('de-DE', {style:'currency', currency:'EUR'});
+const fDkk = v => v == null ? '–' : Math.round(v).toLocaleString('da-DK') + ' kr';
+const fUsd = v => v == null ? '–' : '$' + v.toFixed(2);
+
+// ---------- API ----------
+const mem = new Map();
+async function getJSON(url){
+  if (mem.has(url)) return mem.get(url);
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  mem.set(url, j);
+  return j;
+}
+async function getSets(lang){
+  const key = 'kd_sets_' + lang, c = store.get(key, null);
+  if (c && Date.now() - c.t < 3 * 864e5) return c.d;
+  const d = await getJSON(API + lang + '/sets');
+  store.set(key, {t: Date.now(), d});
+  return d;
+}
+const getSet = (lang, id) => getJSON(API + lang + '/sets/' + encodeURIComponent(id));
+async function getCard(id){
+  const c = await getJSON(API + S.lang + '/cards/' + encodeURIComponent(id));
+  if (!c.pricing && S.lang !== 'en'){
+    try{ const e = await getJSON(API + 'en/cards/' + encodeURIComponent(id)); c.pricing = e.pricing; }catch(e){}
+  }
+  return c;
+}
+
+// ---------- Preise ----------
+function priceOf(card, variant){
+  const cm = card.pricing?.cardmarket, tp = card.pricing?.tcgplayer;
+  const holo = variant !== 'normal' ? '-holo' : '';
+  let eur = null;
+  if (cm){
+    const k = S.pmode === 'tcg' ? 'trend' : S.pmode;
+    for (const key of [k + holo, k, 'trend' + holo, 'trend', 'avg']) if (typeof cm[key] === 'number' && cm[key] > 0){ eur = cm[key]; break; }
+  }
+  let usd = null;
+  if (tp){
+    const o = tp[variant === 'reverse' ? 'reverse' : variant === 'holo' ? 'holo' : 'normal'] || tp.normal || tp.holo || tp.reverse;
+    usd = o?.marketPrice ?? o?.midPrice ?? null;
+  }
+  return {eur, usd};
+}
+function valueEur(it){
+  const v = (S.pmode === 'tcg' && it.usd != null) ? it.usd * S.usdEur : (it.eur ?? (it.usd != null ? it.usd * S.usdEur : 0));
+  return v * it.qty;
+}
+const defVariant = c => c.variants?.normal === false ? (c.variants?.holo ? 'holo' : 'reverse') : 'normal';
+const img = (base, q) => base ? base + '/' + q + '.webp' : '';
+
+// ---------- Texterkennung ----------
+let worker = null;
+async function getWorker(){
+  if (worker) return worker;
+  status('Texterkennung wird geladen (nur beim ersten Mal, ca. 10 MB) …');
+  worker = await Tesseract.createWorker('eng', 1, {
+    logger: m => { if (m.status && m.progress != null && m.status.includes('load')) status('Lade Texterkennung … ' + Math.round(m.progress * 100) + ' %'); }
+  });
+  return worker;
+}
+function strip(src, sx, sy, sw, sh, outW, invert){
+  const c = document.createElement('canvas');
+  c.width = outW; c.height = Math.round(outW * sh / sw);
+  const x = c.getContext('2d', {willReadFrequently:true});
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < p.length; i += 4){ const g = p[i]*.3 + p[i+1]*.59 + p[i+2]*.11; p[i] = g; if (g < lo) lo = g; if (g > hi) hi = g; }
+  const r = 255 / Math.max(1, hi - lo);
+  for (let i = 0; i < p.length; i += 4){ let g = (p[i] - lo) * r; if (invert) g = 255 - g; p[i] = p[i+1] = p[i+2] = g; }
+  x.putImageData(d, 0, 0);
+  return c;
+}
+function parseNumber(t){
+  t = t.replace(/(?<=\d)[Oo]|[Oo](?=\d)/g, '0').replace(/(?<=\d)[lI]|[lI](?=\d)/g, '1').replace(/[\\|]/g, '/');
+  const m = t.match(/(?:^|[^A-Za-z0-9])([A-Z]{0,3}\d{1,3})\s?\/\s?([A-Z]{0,3}\d{1,3})(?![0-9])/);
+  return m ? {num: m[1], total: m[2]} : null;
+}
+const STOP = new Set(['basic','basis','stage','phase','stade','base','hp','kp','pv','ps','evolves','entwickelt','from','aus','trainer','item','supporter','pokemon','pokémon','energy','energie','tool','stadium']);
+const clean = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function guessName(t){
+  const w = clean(t).split(' ').filter(x => x.length >= 3 && !STOP.has(x) && !/\d/.test(x));
+  return w.sort((a, b) => b.length - a.length)[0] || '';
+}
+function lev(a, b){
+  const m = a.length, n = b.length; if (!m || !n) return Math.max(m, n);
+  let prev = Array.from({length: n + 1}, (_, i) => i);
+  for (let i = 1; i <= m; i++){
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+function nameScore(ocr, name){
+  const t = clean(ocr), n = clean(name);
+  if (!t || !n) return 0;
+  if (t.includes(n)) return 1;
+  const first = n.split(' ')[0];
+  let best = 0;
+  for (const w of t.split(' ')) if (w.length >= 3) best = Math.max(best, 1 - lev(w, first) / Math.max(w.length, first.length));
+  return best;
+}
+const normId = s => { const m = String(s).toUpperCase().replace(/\s/g, '').match(/^([A-Z]*)0*(\d+)$/); return m ? m[1] + m[2] : String(s).toUpperCase(); };
+
+// ---------- Karten finden ----------
+async function findByNumber(num, total, ocrName){
+  const sets = await getSets(S.lang);
+  const tot = /^\d+$/.test(total) ? +total : null;
+  let cand = tot ? sets.filter(s => s.cardCount && (s.cardCount.official === tot || s.cardCount.total === tot)) : [];
+  cand = cand.slice(-20);
+  const found = [];
+  await Promise.all(cand.map(async s => {
+    try{
+      const d = await getSet(S.lang, s.id);
+      for (const c of d.cards || []) if (normId(c.localId) === normId(num)) found.push({...c, setName: d.name, total: d.cardCount?.official});
+    }catch(e){}
+  }));
+  if (ocrName){
+    const g = guessName(ocrName);
+    if (g && found.every(f => nameScore(ocrName, f.name) < .6)){
+      for (const c of await searchName(g)) if (normId(c.localId) === normId(num) && !found.some(f => f.id === c.id)) found.push(c);
+    }
+  }
+  found.forEach(f => f.score = ocrName ? nameScore(ocrName, f.name) : 0);
+  return found.sort((a, b) => b.score - a.score);
+}
+async function searchName(q){
+  try{ return (await getJSON(API + S.lang + '/cards?name=' + encodeURIComponent(q))) || []; }catch(e){ return []; }
+}
+
+// ---------- Kamera ----------
+const video = $('video');
+let stream = null, track = null, torchOn = false, busy = false, autoTimer = null;
+async function startCam(){
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+    video.srcObject = stream; await video.play();
+    track = stream.getVideoTracks()[0];
+    try{ await track.applyConstraints({advanced:[{focusMode:'continuous'}]}); }catch(e){}
+    $('camOff').hidden = true; $('btnScan').disabled = false;
+    $('btnTorch').hidden = !(track.getCapabilities && track.getCapabilities().torch);
+    status('Karte in den Rahmen halten und „Karte scannen“ tippen.');
+  }catch(e){
+    status('Kamera nicht verfügbar. Erlaube den Kamerazugriff oder nutze „Foto aufnehmen“.', 'err');
+  }
+}
+function stopCam(){ if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; } $('camOff').hidden = false; $('btnScan').disabled = true; $('autoScan').checked = false; clearInterval(autoTimer); }
+function frameCrop(){
+  const vw = video.videoWidth, vh = video.videoHeight, R = video.getBoundingClientRect(), G = $('guide').getBoundingClientRect();
+  const sc = Math.max(R.width / vw, R.height / vh), ox = (R.width - vw * sc) / 2, oy = (R.height - vh * sc) / 2;
+  const sx = (G.left - R.left - ox) / sc, sy = (G.top - R.top - oy) / sc, sw = G.width / sc, sh = G.height / sc;
+  const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+  c.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+function status(t, cls){ const s = $('status'); s.textContent = t; s.className = 'status' + (cls ? ' ' + cls : ''); }
+
+async function recognize(card, quiet){
+  if (busy) return; busy = true; $('cam').classList.add('busy'); $('btnScan').disabled = true;
+  try{
+    const w = await getWorker();
+    if (!quiet) status('Lese Karte …');
+    const W = card.width, H = card.height;
+    let nameTxt = '', nr = null;
+    for (const inv of [false, true]){
+      const nb = strip(card, 0, H * .865, W, H * .13, 1800, inv);
+      const t = (await w.recognize(nb)).data.text;
+      nr = parseNumber(t); if (nr) break;
+    }
+    const ns = strip(card, W * .02, H * .015, W * .96, H * .11, 1400, false);
+    nameTxt = (await w.recognize(ns)).data.text;
+    if (!nr){ // zweiter Versuch: ganze Karte
+      const full = strip(card, 0, 0, W, H, 1500, false);
+      const t = (await w.recognize(full)).data.text;
+      nr = parseNumber(t); if (!nameTxt.trim()) nameTxt = t.split('\n')[0] || '';
+    }
+    if (nr){
+      status('Nummer ' + nr.num + '/' + nr.total + ' erkannt – suche Karte …');
+      const res = await findByNumber(nr.num, nr.total, nameTxt);
+      if (res.length){ $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 900); stopAuto(); status(res.length + ' Treffer für ' + nr.num + '/' + nr.total, 'ok'); showCands(res); return; }
+    }
+    const g = guessName(nameTxt);
+    if (g){
+      let res = await searchName(g);
+      if (nr) res = res.filter(c => normId(c.localId) === normId(nr.num)).concat(res.filter(c => normId(c.localId) !== normId(nr.num)));
+      if (res.length){ stopAuto(); status('Name „' + g + '“ erkannt – bitte die richtige Karte antippen.', 'ok'); showCands(res.slice(0, 24)); return; }
+    }
+    if (!quiet) status('Nicht erkannt. Gerader halten, näher ran, Licht an – oder unten von Hand suchen.', 'err');
+  }catch(e){
+    status('Fehler: ' + e.message + '. Besteht eine Internetverbindung?', 'err');
+  }finally{
+    busy = false; $('cam').classList.remove('busy'); $('btnScan').disabled = !stream;
+  }
+}
+function stopAuto(){ $('autoScan').checked = false; clearInterval(autoTimer); }
+
+// ---------- Treffer anzeigen ----------
+let cands = [], cur = null;
+function showCands(list){
+  cands = list;
+  if (list.length === 1) return pick(list[0].id);
+  $('pane').innerHTML = '<h2>Welche Karte ist es?</h2><div class="cands">' + list.map(c =>
+    `<button class="cand" data-id="${esc(c.id)}"><img loading="lazy" alt="" src="${esc(img(c.image, 'low'))}"><b>${esc(c.name)}</b><small>${esc(c.setName || c.id.split('-')[0])} · ${esc(c.localId)}${c.total ? '/' + esc(c.total) : ''}</small></button>`
+  ).join('') + '</div><div class="row" style="margin-top:14px"><button id="cClose">Abbrechen</button></div>';
+  $('sheet').classList.add('on');
+}
+async function pick(id){
+  $('sheet').classList.add('on');
+  $('pane').innerHTML = '<h2>Lade Karte …</h2>';
+  try{
+    cur = await getCard(id);
+    drawDetail(defVariant(cur));
+  }catch(e){ $('pane').innerHTML = '<h2>Karte konnte nicht geladen werden</h2><button id="cClose">Schließen</button>'; }
+}
+function drawDetail(variant){
+  const c = cur, p = priceOf(c, variant), cm = c.pricing?.cardmarket || {}, tp = c.pricing?.tcgplayer;
+  const val = S.pmode === 'tcg' && p.usd != null ? p.usd * S.usdEur : (p.eur ?? (p.usd != null ? p.usd * S.usdEur : null));
+  const vs = Object.entries({normal:'Normal', reverse:'Reverse Holo', holo:'Holo'}).filter(([k]) => c.variants ? c.variants[k] : true);
+  const rows = [['Trend', cm.trend, cm['trend-holo']], ['Ø 30 Tage', cm.avg30, cm['avg30-holo']], ['Ab-Preis', cm.low, cm['low-holo']]]
+    .map(([l, a, b]) => `<tr><td>Cardmarket ${l}</td><td>${fEur(a ?? null)}${b != null ? ' · Holo ' + fEur(b) : ''}</td></tr>`).join('');
+  const inColl = coll.filter(i => i.id === c.id).reduce((s, i) => s + i.qty, 0);
+  $('pane').innerHTML = `
+    <div class="det">
+      <img alt="" src="${esc(img(c.image, 'high'))}">
+      <div>
+        <h3>${esc(c.name)}</h3>
+        <div class="meta">${esc(c.set?.name || '')} · ${esc(c.localId)}${c.set?.cardCount?.official ? '/' + esc(c.set.cardCount.official) : ''}${c.rarity ? ' · ' + esc(c.rarity) : ''}</div>
+        <div class="price">${val != null ? fEur(val) : 'Kein Preis'}<small>${val != null ? '≈ ' + fDkk(val * S.eurDkk) : 'Für diese Karte gibt es noch keine Marktdaten'}${inColl ? ' · schon ' + inColl + '× in deiner Sammlung' : ''}</small></div>
+      </div>
+    </div>
+    <table class="pt">${rows}${tp ? `<tr><td>TCGplayer Markt</td><td>${fUsd(p.usd)}</td></tr>` : ''}</table>
+    <div class="f2">
+      <div><label class="l" for="dVar">Variante</label><select id="dVar">${vs.map(([k, l]) => `<option value="${k}"${k === variant ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="l" for="dQty">Anzahl</label><input id="dQty" type="number" min="1" value="1" inputmode="numeric"></div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="cClose">Abbrechen</button>
+      ${cands.length > 1 ? '<button id="cBack">Andere Karte</button>' : ''}
+      <button class="pri" id="cAdd">Zur Sammlung</button>
+    </div>`;
+  $('dVar').onchange = e => drawDetail(e.target.value);
+}
+function addCur(){
+  const variant = $('dVar').value, qty = Math.max(1, parseInt($('dQty').value) || 1), c = cur, p = priceOf(c, variant);
+  const ex = coll.find(i => i.id === c.id && i.variant === variant);
+  if (ex){ ex.qty += qty; ex.eur = p.eur; ex.usd = p.usd; ex.upd = Date.now(); }
+  else coll.push({uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: c.id, name: c.name, set: c.set?.name || '', num: c.localId, total: c.set?.cardCount?.official || '', img: c.image || '', rarity: c.rarity || '', variant, qty, eur: p.eur, usd: p.usd, upd: Date.now(), added: Date.now()});
+  saveColl();
+  closeSheet();
+  status('„' + c.name + '“ hinzugefügt. Nächste Karte!', 'ok');
+  if (navigator.vibrate) navigator.vibrate(40);
+}
+function closeSheet(){ $('sheet').classList.remove('on'); }
+$('pane').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'cClose') closeSheet();
+  else if (b.id === 'cAdd') addCur();
+  else if (b.id === 'cBack') showCands(cands);
+  else if (b.dataset.id) pick(b.dataset.id);
+});
+$('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+
+// ---------- Sammlung ----------
+const VL = {normal:'Normal', reverse:'Reverse', holo:'Holo'};
+function render(){
+  const tot = coll.reduce((s, i) => s + valueEur(i), 0), n = coll.reduce((s, i) => s + i.qty, 0);
+  $('hdrEur').textContent = fEur(tot); $('hdrSub').textContent = n + ' Karten · ' + fDkk(tot * S.eurDkk);
+  $('sCount').textContent = n; $('sEur').textContent = fEur(tot); $('sDkk').textContent = fDkk(tot * S.eurDkk);
+  const q = clean($('filter').value), so = $('sort').value;
+  let l = coll.filter(i => !q || clean(i.name + ' ' + i.set + ' ' + i.num).includes(q));
+  l.sort(so === 'val' ? (a, b) => valueEur(b) / b.qty - valueEur(a) / a.qty : so === 'new' ? (a, b) => b.added - a.added : so === 'name' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => a.set.localeCompare(b.set) || parseInt(a.num) - parseInt(b.num));
+  $('list').innerHTML = !coll.length ? '<div class="empty">Noch keine Karten. Scanne deine erste Karte!</div>' : !l.length ? '<div class="empty">Nichts gefunden.</div>' :
+    l.map(i => { const v = valueEur(i); return `
+    <div class="item">
+      <img loading="lazy" alt="" src="${esc(img(i.img, 'low'))}">
+      <div><b>${esc(i.name)}</b><small>${esc(i.set)} · ${esc(i.num)}${i.total ? '/' + esc(i.total) : ''}</small><small>${VL[i.variant] || ''}${i.rarity ? ' · ' + esc(i.rarity) : ''}</small></div>
+      <div class="v"><b>${v ? fEur(v) : '–'}</b><small>${i.qty > 1 && v ? fEur(v / i.qty) + ' / Stk.' : fDkk(v * S.eurDkk)}</small>
+        <div class="qty"><button data-a="-" data-u="${i.uid}" aria-label="weniger">−</button><span>${i.qty}</span><button data-a="+" data-u="${i.uid}" aria-label="mehr">+</button></div>
+      </div>
+    </div>`; }).join('');
+}
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-u]'); if (!b) return;
+  const i = coll.find(x => x.uid === b.dataset.u); if (!i) return;
+  if (b.dataset.a === '+') i.qty++;
+  else if (i.qty > 1) i.qty--;
+  else if (b.dataset.sure){ coll = coll.filter(x => x !== i); }
+  else { b.dataset.sure = 1; b.textContent = '🗑'; b.style.background = 'var(--red)'; setTimeout(() => { if (b.isConnected){ delete b.dataset.sure; b.textContent = '−'; b.style.background = ''; } }, 2500); return; }
+  saveColl();
+});
+$('filter').oninput = render; $('sort').onchange = render;
+$('btnRefresh').onclick = async () => {
+  const b = $('btnRefresh'), st = $('collStatus'); b.disabled = true;
+  const ids = [...new Set(coll.map(i => i.id))]; let k = 0;
+  for (const id of ids){
+    st.textContent = 'Aktualisiere ' + (++k) + ' / ' + ids.length + ' …';
+    mem.delete(API + S.lang + '/cards/' + encodeURIComponent(id)); mem.delete(API + 'en/cards/' + encodeURIComponent(id));
+    try{ const c = await getCard(id); for (const i of coll.filter(x => x.id === id)){ const p = priceOf(c, i.variant); i.eur = p.eur; i.usd = p.usd; i.upd = Date.now(); } }catch(e){}
+  }
+  saveColl(); st.textContent = 'Preise aktualisiert (' + new Date().toLocaleString('de-DE') + ').'; b.disabled = false;
+};
+$('btnExport').onclick = () => {
+  const blob = new Blob([JSON.stringify({app:'KartenDex', v:1, date:new Date().toISOString(), coll}, null, 1)], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'kartendex-backup.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+$('btnImport').onclick = () => $('importIn').click();
+$('importIn').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try{
+    const j = JSON.parse(await f.text()), l = Array.isArray(j) ? j : j.coll;
+    if (!Array.isArray(l)) throw 0;
+    let n = 0;
+    for (const i of l){ if (!i || !i.id) continue; const ex = coll.find(x => x.id === i.id && x.variant === i.variant); if (ex) ex.qty = Math.max(ex.qty, i.qty || 1); else { coll.push({...i, qty: i.qty || 1}); n++; } }
+    saveColl(); $('collStatus').textContent = n + ' Einträge aus dem Backup übernommen.';
+  }catch(err){ $('collStatus').textContent = 'Das ist keine gültige KartenDex-Backup-Datei.'; }
+  e.target.value = '';
+};
+
+// ---------- Einstellungen ----------
+for (const k of ['lang', 'pmode', 'eurDkk', 'usdEur']){
+  const el = $(k); el.value = S[k];
+  el.onchange = () => { S[k] = el.type === 'number' ? (parseFloat(el.value) || S[k]) : el.value; saveSet(); render(); };
+}
+$('btnClear').onclick = function(){
+  if (!this.dataset.sure){ this.dataset.sure = 1; this.textContent = 'Wirklich alles löschen? Nochmal tippen'; this.style.background = 'var(--red)'; return; }
+  coll = []; saveColl(); delete this.dataset.sure; this.textContent = 'Sammlung komplett löschen'; this.style.background = '';
+};
+
+// ---------- Bedienung ----------
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === b.dataset.v));
+  if (b.dataset.v !== 'vScan') stopCam();
+  window.scrollTo(0, 0);
+});
+$('btnCam').onclick = startCam;
+$('btnScan').onclick = () => recognize(frameCrop());
+$('btnTorch').onclick = async () => { torchOn = !torchOn; try{ await track.applyConstraints({advanced:[{torch: torchOn}]}); $('btnTorch').textContent = torchOn ? 'Licht aus' : 'Licht an'; }catch(e){} };
+$('autoScan').onchange = e => {
+  clearInterval(autoTimer);
+  if (e.target.checked){ if (!stream){ startCam(); } autoTimer = setInterval(() => { if (stream && !busy && !$('sheet').classList.contains('on')) recognize(frameCrop(), true); }, 2500); status('Auto-Scan läuft – Karte ruhig in den Rahmen halten.'); }
+};
+$('btnPhoto').onclick = () => $('photoIn').click();
+$('photoIn').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const bmp = await createImageBitmap(f);
+  // Foto: mittigen Kartenausschnitt annehmen (Seitenverhältnis 63:88)
+  let w = bmp.width, h = bmp.height, cw = w, ch = w * 88 / 63;
+  if (ch > h){ ch = h; cw = h * 63 / 88; }
+  const c = document.createElement('canvas'); c.width = Math.round(cw); c.height = Math.round(ch);
+  c.getContext('2d').drawImage(bmp, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, c.width, c.height);
+  e.target.value = '';
+  recognize(c);
+};
+$('manualForm').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('manualQ').value.trim(); if (!q) return;
+  status('Suche …');
+  try{
+    const nr = parseNumber(' ' + q), name = q.replace(/[A-Z]{0,3}\d{1,3}\s?\/\s?[A-Z]{0,3}\d{1,3}/i, '').trim();
+    let res = [];
+    if (nr) res = await findByNumber(nr.num, nr.total, name);
+    if (!res.length && name){ res = await searchName(name); if (nr) res = res.filter(c => normId(c.localId) === normId(nr.num)); }
+    if (res.length){ status(res.length + ' Treffer', 'ok'); showCands(res.slice(0, 40)); }
+    else status('Keine Karte gefunden. Stimmt die Sprache in den Einstellungen?', 'err');
+  }catch(err){ status('Fehler bei der Suche: ' + err.message, 'err'); }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
+
+render();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
