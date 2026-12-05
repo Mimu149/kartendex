@@ -1,5 +1,5 @@
 // Einfacher Offline-Cache für die App-Hülle. Preise/Kartendaten kommen immer live.
-const CACHE = 'kartendex-v1';
+const CACHE = 'kartendex-v2';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

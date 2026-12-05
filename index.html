@@ -269,7 +269,7 @@ async function getCard(id){
 // ---------- Preise ----------
 function priceOf(card, variant){
   const cm = card.pricing?.cardmarket, tp = card.pricing?.tcgplayer;
-  const holo = variant !== 'normal' ? '-holo' : '';
+  const holo = variant === 'reverse' ? '-holo' : ''; // Cardmarket: "-holo" = Reverse Holo
   let eur = null;
   if (cm){
     const k = S.pmode === 'tcg' ? 'trend' : S.pmode;
@@ -277,7 +277,9 @@ function priceOf(card, variant){
   }
   let usd = null;
   if (tp){
-    const o = tp[variant === 'reverse' ? 'reverse' : variant === 'holo' ? 'holo' : 'normal'] || tp.normal || tp.holo || tp.reverse;
+    const keys = variant === 'reverse' ? ['reverse-holofoil', 'reverseHolofoil', 'reverse'] : variant === 'holo' ? ['holofoil', 'holo', '1stEditionHolofoil'] : ['normal', 'unlimited', '1stEditionNormal'];
+    const objs = Object.values(tp).filter(v => v && typeof v === 'object');
+    const o = keys.map(k => tp[k]).find(Boolean) || objs.find(v => v.marketPrice) || objs[0];
     usd = o?.marketPrice ?? o?.midPrice ?? null;
   }
   return {eur, usd};
@@ -349,7 +351,8 @@ const normId = s => { const m = String(s).toUpperCase().replace(/\s/g, '').match
 async function findByNumber(num, total, ocrName){
   const sets = await getSets(S.lang);
   const tot = /^\d+$/.test(total) ? +total : null;
-  let cand = tot ? sets.filter(s => s.cardCount && (s.cardCount.official === tot || s.cardCount.total === tot)) : [];
+  let cand = tot ? sets.filter(s => s.cardCount?.official === tot) : [];
+  if (tot && !cand.length) cand = sets.filter(s => s.cardCount?.total === tot);
   cand = cand.slice(-20);
   const found = [];
   await Promise.all(cand.map(async s => {
@@ -365,7 +368,8 @@ async function findByNumber(num, total, ocrName){
     }
   }
   found.forEach(f => f.score = ocrName ? nameScore(ocrName, f.name) : 0);
-  return found.sort((a, b) => b.score - a.score);
+  found.sort((a, b) => b.score - a.score);
+  return found.length && found[0].score >= .8 ? found.filter(f => f.score >= .8) : found;
 }
 async function searchName(q){
   try{ return (await getJSON(API + S.lang + '/cards?name=' + encodeURIComponent(q))) || []; }catch(e){ return []; }
@@ -443,7 +447,7 @@ function showCands(list){
   cands = list;
   if (list.length === 1) return pick(list[0].id);
   $('pane').innerHTML = '<h2>Welche Karte ist es?</h2><div class="cands">' + list.map(c =>
-    `<button class="cand" data-id="${esc(c.id)}"><img loading="lazy" alt="" src="${esc(img(c.image, 'low'))}"><b>${esc(c.name)}</b><small>${esc(c.setName || c.id.split('-')[0])} · ${esc(c.localId)}${c.total ? '/' + esc(c.total) : ''}</small></button>`
+    `<button class="cand" data-id="${esc(c.id)}"><img alt="" src="${esc(img(c.image, 'low'))}" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.src.replace('.webp','.png')}"><b>${esc(c.name)}</b><small>${esc(c.setName || c.id.split('-')[0])} · ${esc(c.localId)}${c.total ? '/' + esc(c.total) : ''}</small></button>`
   ).join('') + '</div><div class="row" style="margin-top:14px"><button id="cClose">Abbrechen</button></div>';
   $('sheet').classList.add('on');
 }
@@ -460,11 +464,11 @@ function drawDetail(variant){
   const val = S.pmode === 'tcg' && p.usd != null ? p.usd * S.usdEur : (p.eur ?? (p.usd != null ? p.usd * S.usdEur : null));
   const vs = Object.entries({normal:'Normal', reverse:'Reverse Holo', holo:'Holo'}).filter(([k]) => c.variants ? c.variants[k] : true);
   const rows = [['Trend', cm.trend, cm['trend-holo']], ['Ø 30 Tage', cm.avg30, cm['avg30-holo']], ['Ab-Preis', cm.low, cm['low-holo']]]
-    .map(([l, a, b]) => `<tr><td>Cardmarket ${l}</td><td>${fEur(a ?? null)}${b != null ? ' · Holo ' + fEur(b) : ''}</td></tr>`).join('');
+    .map(([l, a, b]) => `<tr><td>Cardmarket ${l}</td><td>${fEur(a ?? null)}${b != null ? ' · Reverse ' + fEur(b) : ''}</td></tr>`).join('');
   const inColl = coll.filter(i => i.id === c.id).reduce((s, i) => s + i.qty, 0);
   $('pane').innerHTML = `
     <div class="det">
-      <img alt="" src="${esc(img(c.image, 'high'))}">
+      <img alt="" src="${esc(img(c.image, 'high'))}" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.src.replace('.webp','.jpg')}">
       <div>
         <h3>${esc(c.name)}</h3>
         <div class="meta">${esc(c.set?.name || '')} · ${esc(c.localId)}${c.set?.cardCount?.official ? '/' + esc(c.set.cardCount.official) : ''}${c.rarity ? ' · ' + esc(c.rarity) : ''}</div>
@@ -515,7 +519,7 @@ function render(){
   $('list').innerHTML = !coll.length ? '<div class="empty">Noch keine Karten. Scanne deine erste Karte!</div>' : !l.length ? '<div class="empty">Nichts gefunden.</div>' :
     l.map(i => { const v = valueEur(i); return `
     <div class="item">
-      <img loading="lazy" alt="" src="${esc(img(i.img, 'low'))}">
+      <img loading="lazy" alt="" src="${esc(img(i.img, 'low'))}" onerror="if(!this.dataset.r){this.dataset.r=1;this.src=this.src.replace('.webp','.png')}">
       <div><b>${esc(i.name)}</b><small>${esc(i.set)} · ${esc(i.num)}${i.total ? '/' + esc(i.total) : ''}</small><small>${VL[i.variant] || ''}${i.rarity ? ' · ' + esc(i.rarity) : ''}</small></div>
       <div class="v"><b>${v ? fEur(v) : '–'}</b><small>${i.qty > 1 && v ? fEur(v / i.qty) + ' / Stk.' : fDkk(v * S.eurDkk)}</small>
         <div class="qty"><button data-a="-" data-u="${i.uid}" aria-label="weniger">−</button><span>${i.qty}</span><button data-a="+" data-u="${i.uid}" aria-label="mehr">+</button></div>
