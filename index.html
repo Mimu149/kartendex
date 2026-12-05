@@ -373,12 +373,18 @@ const guessName = t => guessNames(t)[0] || '';function lev(a, b){
   return prev[n];
 }
 function nameScore(ocr, name){
-  const t = clean(ocr), n = clean(name);
+  const t = clean(ocr), n = clean(name).replace(/\b(ex|gx|v|vmax|vstar|lv x)\b/g, '').trim();
   if (!t || !n) return 0;
   if (t.includes(n)) return 1;
-  const first = n.split(' ')[0];
+  const toks = t.split(' ').filter(w => w.length >= 3), joined = t.replace(/ /g, '');
+  const first = n.split(' ').sort((p, q) => q.length - p.length)[0];
   let best = 0;
-  for (const w of t.split(' ')) if (w.length >= 3) best = Math.max(best, 1 - lev(w, first) / Math.max(w.length, first.length));
+  for (const w of toks) best = Math.max(best, 1 - lev(w, first) / Math.max(w.length, first.length));
+  // Teilstring-Suche im zusammengezogenen Text (Name ohne Leerzeichen)
+  const nn = n.replace(/ /g, '');
+  if (nn.length >= 4) for (let i = 0; i + nn.length <= joined.length + 1; i++){
+    const sub = joined.slice(i, i + nn.length); best = Math.max(best, 1 - lev(sub, nn) / nn.length);
+  }
   return best;
 }
 const normId = s => { const m = String(s).toUpperCase().replace(/\s/g, '').match(/^([A-Z]*)0*(\d+)$/); return m ? m[1] + m[2] : String(s).toUpperCase(); };
@@ -548,7 +554,18 @@ async function recognize(card, quiet, silentFail){
     const secs = ((performance.now() - t0) / 1000).toFixed(1).replace('.', ',');
     if (nr){
       status('Nummer ' + nr.num + (nr.total ? '/' + nr.total : '') + ' erkannt (' + secs + ' s) – suche Karte …');
-      const res = await findByNumber(nr.num, nr.total, nameTxt, nr.promo);
+      let res = await findByNumber(nr.num, nr.total, nameTxt, nr.promo);
+      if (res.length > 1){ // mehrere Sets mit gleicher Nummer: Namen genauer lesen und entscheiden
+        const extra = await Promise.all([
+          wNum.recognize(reg(0, 0, 1, .14, 1100, 'bin', angles[0])),
+          wName.recognize(reg(.1, .01, .75, .1, 1000, '', angles[0]))
+        ]);
+        const all = nameTxt + ' ' + extra.map(r => r.data.text).join(' ');
+        res.forEach(f => f.score = Math.max(f.score || 0, nameScore(all, f.name)));
+        res.sort((p, q) => q.score - p.score);
+        if (res[0].score >= .55 && res[0].score - (res[1].score || 0) >= .2) res = [res[0]];
+        else if (res[0].score >= .8) res = res.filter(f => f.score >= .8);
+      }
       if (res.length){ hit(); okRet = true; status(res.length + ' Treffer für ' + nr.num + (nr.total ? '/' + nr.total : ''), 'ok'); showCands(res); return true; }
     }
     for (const g of guessNames(nameTxt)){
