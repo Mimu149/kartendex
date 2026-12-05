@@ -307,33 +307,58 @@ function getWorkers(){
   }).catch(e => { workersP = null; throw e; });
   return workersP;
 }
-let loadingOCR = false;
-function strip(src, sx, sy, sw, sh, outW, invert){
+let loadingOCR = false, lastSeen = '';
+function strip(src, sx, sy, sw, sh, outW, mode){
+  // mode: '' normal, 'inv' invertiert (helle Schrift auf dunkel), 'bin' Schwarz/Weiß (gegen Glanz/Holo)
   const c = document.createElement('canvas');
-  c.width = outW; c.height = Math.round(outW * sh / sw);
+  c.width = outW; c.height = Math.max(1, Math.round(outW * sh / sw));
   const x = c.getContext('2d', {willReadFrequently:true});
   x.imageSmoothingQuality = 'high';
   x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data, n = p.length / 4, hist = new Array(256).fill(0);
   let lo = 255, hi = 0;
-  for (let i = 0; i < p.length; i += 4){ const g = p[i]*.3 + p[i+1]*.59 + p[i+2]*.11; p[i] = g; if (g < lo) lo = g; if (g > hi) hi = g; }
+  for (let i = 0; i < p.length; i += 4){ const g = (p[i]*.3 + p[i+1]*.59 + p[i+2]*.11) | 0; p[i] = g; hist[g]++; if (g < lo) lo = g; if (g > hi) hi = g; }
+  let thr = 128;
+  if (mode === 'bin'){ // Otsu-Schwelle
+    let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+    let sB = 0, wB = 0, best = 0;
+    for (let t = 0; t < 256; t++){ wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break; sB += t * hist[t];
+      const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best){ best = v; thr = t; } }
+  }
   const r = 255 / Math.max(1, hi - lo);
-  for (let i = 0; i < p.length; i += 4){ let g = (p[i] - lo) * r; if (invert) g = 255 - g; p[i] = p[i+1] = p[i+2] = g; }
+  for (let i = 0; i < p.length; i += 4){
+    let g = mode === 'bin' ? (p[i] > thr ? 255 : 0) : (p[i] - lo) * r;
+    if (mode === 'inv') g = 255 - g;
+    p[i] = p[i+1] = p[i+2] = g;
+  }
   x.putImageData(d, 0, 0);
   return c;
+}function parseNumber(t){
+  t = t.replace(/(?<=\d)[Oo]|[Oo](?=\d)/g, '0').replace(/(?<=\d)[lI]|[lI](?=\d)/g, '1').replace(/(?<=\d)[Ss](?=\d)/g, '5').replace(/[\\|]/g, '/');
+  let m = t.match(/(?:^|[^A-Za-z0-9])([A-Z]{0,3}\d{1,3})\s?\/\s?([A-Z]{0,3}\d{1,3})(?![0-9])/);
+  if (m) return {num: m[1], total: m[2]};
+  // Promokarten ohne „/“: SVP 045, SWSH045, SM210, XY123, BW45
+  m = t.match(/\b(SVP|SWSH|SM|XY|BW)\s?(?:EN\s?)?[-]?\s?(\d{1,3})\b/i);
+  if (m) return {num: m[2], total: '', promo: m[1].toUpperCase()};
+  // Schrägstrich als 1/7 gelesen: 0251165 -> 025/165
+  m = t.match(/(?:^|\D)(\d{3})[17](\d{3})(?!\d)/);
+  if (m && +m[1] <= +m[2] * 1.7) return {num: m[1], total: m[2]};
+  return null;
 }
-function parseNumber(t){
-  t = t.replace(/(?<=\d)[Oo]|[Oo](?=\d)/g, '0').replace(/(?<=\d)[lI]|[lI](?=\d)/g, '1').replace(/[\\|]/g, '/');
-  const m = t.match(/(?:^|[^A-Za-z0-9])([A-Z]{0,3}\d{1,3})\s?\/\s?([A-Z]{0,3}\d{1,3})(?![0-9])/);
-  return m ? {num: m[1], total: m[2]} : null;
-}
-const STOP = new Set(['basic','basis','stage','phase','stade','base','hp','kp','pv','ps','evolves','entwickelt','from','aus','trainer','item','supporter','pokemon','pokémon','energy','energie','tool','stadium']);
+const PROMO = {SVP:'svp', SWSH:'swshp', SM:'smp', XY:'xyp', BW:'bwp'};
+// OCR-Verwechsler für Ziffern
+const CONF = {'0':'86', '1':'7', '3':'8', '5':'6', '6':'85', '7':'1', '8':'0365', '9':'0'};
+function totalsNear(t){
+  const s = String(t), out = new Set();
+  for (let i = 0; i < s.length; i++) for (const c of CONF[s[i]] || '') out.add(+(s.slice(0, i) + c + s.slice(i + 1)));
+  out.delete(+t); return [...out];
+}const STOP = new Set(['basic','basis','stage','phase','stade','base','hp','kp','pv','ps','evolves','entwickelt','from','aus','trainer','item','supporter','pokemon','pokémon','energy','energie','tool','stadium']);
 const clean = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-function guessName(t){
+function guessNames(t){
   const w = clean(t).split(' ').filter(x => x.length >= 3 && !STOP.has(x) && !/\d/.test(x));
-  return w.sort((a, b) => b.length - a.length)[0] || '';
+  return [...new Set(w.sort((a, b) => b.length - a.length))].slice(0, 2);
 }
-function lev(a, b){
+const guessName = t => guessNames(t)[0] || '';function lev(a, b){
   const m = a.length, n = b.length; if (!m || !n) return Math.max(m, n);
   let prev = Array.from({length: n + 1}, (_, i) => i);
   for (let i = 1; i <= m; i++){
@@ -355,30 +380,43 @@ function nameScore(ocr, name){
 const normId = s => { const m = String(s).toUpperCase().replace(/\s/g, '').match(/^([A-Z]*)0*(\d+)$/); return m ? m[1] + m[2] : String(s).toUpperCase(); };
 
 // ---------- Karten finden ----------
-async function findByNumber(num, total, ocrName){
-  const sets = await getSets(S.lang);
-  const tot = /^\d+$/.test(total) ? +total : null;
-  let cand = tot ? sets.filter(s => s.cardCount?.official === tot) : [];
-  if (tot && !cand.length) cand = sets.filter(s => s.cardCount?.total === tot);
-  cand = cand.slice(-20);
+async function cardsInSets(setList, num, ocrName, mustName){
   const found = [];
-  await Promise.all(cand.map(async s => {
+  await Promise.all(setList.slice(-25).map(async s => {
     try{
-      const d = await getSet(S.lang, s.id);
-      for (const c of d.cards || []) if (normId(c.localId) === normId(num)) found.push({...c, setName: d.name, total: d.cardCount?.official});
+      const d = await getSet(S.lang, s.id), cards = d.cards || [];
+      for (const c of cards){
+        const byNum = normId(c.localId) === normId(num);
+        const ns = ocrName ? nameScore(ocrName, c.name) : 0;
+        // Nummer passt – oder Nummer verlesen, aber Name passt sehr gut im selben Set
+        if ((byNum && (!mustName || ns >= .7)) || (ocrName && !mustName && ns >= .85 && Math.abs(parseInt(c.localId) - parseInt(num)) <= 20))
+          found.push({...c, setName: d.name, total: d.cardCount?.official, score: ns + (byNum ? .05 : 0)});
+      }
     }catch(e){}
   }));
-  if (ocrName){
-    const g = guessName(ocrName);
-    if (g && found.every(f => nameScore(ocrName, f.name) < .6)){
-      for (const c of await searchName(g)) if (normId(c.localId) === normId(num) && !found.some(f => f.id === c.id)) found.push(c);
+  return found;
+}
+async function findByNumber(num, total, ocrName, promo){
+  const sets = await getSets(S.lang);
+  let found = [];
+  if (promo && PROMO[promo]) found = await cardsInSets(sets.filter(s => s.id === PROMO[promo]), num, ocrName);
+  const tot = /^\d+$/.test(total) ? +total : null;
+  if (tot){
+    let cand = sets.filter(s => s.cardCount?.official === tot);
+    if (!cand.length) cand = sets.filter(s => s.cardCount?.total === tot);
+    found = found.concat(await cardsInSets(cand, num, ocrName));
+    // Gesamtzahl evtl. verlesen (z. B. 165 als 185): Nachbarn nur mit passendem Namen
+    if (ocrName && !found.some(f => f.score >= .7)){
+      const near = totalsNear(tot);
+      found = found.concat(await cardsInSets(sets.filter(s => near.includes(s.cardCount?.official)), num, ocrName, true));
     }
   }
-  found.forEach(f => f.score = ocrName ? nameScore(ocrName, f.name) : 0);
-  found.sort((a, b) => b.score - a.score);
-  return found.length && found[0].score >= .8 ? found.filter(f => f.score >= .8) : found;
-}
-async function searchName(q){
+  if (ocrName && !found.some(f => f.score >= .7)){
+    for (const g of guessNames(ocrName)) for (const c of await searchName(g)) if (normId(c.localId) === normId(num) && !found.some(f => f.id === c.id)) found.push({...c, score: nameScore(ocrName, c.name)});
+  }
+  const uniq = [...new Map(found.map(f => [f.id, f])).values()].sort((a, b) => b.score - a.score);
+  return uniq.length && uniq[0].score >= .8 ? uniq.filter(f => f.score >= .8) : uniq;
+}async function searchName(q){
   try{ return (await getJSON(API + S.lang + '/cards?name=' + encodeURIComponent(q))) || []; }catch(e){ return []; }
 }
 
@@ -387,7 +425,7 @@ const video = $('video');
 let stream = null, track = null, torchOn = false, busy = false, autoTimer = null;
 async function startCam(){
   try{
-    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:3840}, height:{ideal:2160}}, audio:false});
     video.srcObject = stream; await video.play();
     track = stream.getVideoTracks()[0];
     try{ await track.applyConstraints({advanced:[{focusMode:'continuous'}]}); }catch(e){}
@@ -419,26 +457,34 @@ async function recognize(card, quiet){
     loadingOCR = false;
     if (!quiet) status('Lese Karte …');
     const W = card.width, H = card.height;
-    // Nummer (unten) und Name (oben) gleichzeitig lesen
-    const nb = strip(card, 0, H * .875, W, H * .115, 1300, false);
-    const ns = strip(card, W * .02, H * .02, W * .96, H * .09, 900, false);
-    const [rn, rm] = await Promise.all([wNum.recognize(nb), wName.recognize(ns)]);
-    let nr = parseNumber(rn.data.text), nameTxt = rm.data.text;
-    if (!nr) nr = parseNumber((await wNum.recognize(strip(card, 0, H * .875, W, H * .115, 1300, true))).data.text);
-    if (!nr && !quiet) nr = parseNumber((await wNum.recognize(strip(card, 0, H * .5, W, H * .5, 1300, false))).data.text);
+    const bot = (y, hh, mode) => strip(card, 0, H * y, W, H * hh, 1400, mode);
+    // 1. Durchgang: Nummer + Name gleichzeitig
+    const [rn, rm] = await Promise.all([wNum.recognize(bot(.875, .115, '')), wName.recognize(strip(card, W * .02, H * .02, W * .96, H * .09, 900, ''))]);
+    let nr = parseNumber(rn.data.text), nameTxt = rm.data.text, seen = rn.data.text;
+    // 2. Durchgang: Schwarz/Weiß + invertiert (Holo, Full-Art, Glanz)
+    if (!nr){
+      const r2 = await Promise.all([wNum.recognize(bot(.875, .115, 'bin')), wName.recognize(bot(.875, .115, 'inv'))]);
+      for (const r of r2){ seen += ' ' + r.data.text; nr = nr || parseNumber(r.data.text); }
+    }
+    // 3. Durchgang: größerer Bereich, falls die Karte nicht genau im Rahmen sitzt
+    if (!nr){
+      const r3 = await Promise.all([wNum.recognize(bot(.78, .22, '')), wName.recognize(bot(.78, .22, 'bin'))]);
+      for (const r of r3){ seen += ' ' + r.data.text; nr = nr || parseNumber(r.data.text); }
+    }
+    if (!clean(nameTxt) && !quiet) nameTxt = (await wName.recognize(strip(card, 0, 0, W, H * .16, 1100, 'bin'))).data.text;
     const secs = ((performance.now() - t0) / 1000).toFixed(1).replace('.', ',');
     if (nr){
-      status('Nummer ' + nr.num + '/' + nr.total + ' erkannt (' + secs + ' s) – suche Karte …');
-      const res = await findByNumber(nr.num, nr.total, nameTxt);
-      if (res.length){ hit(); status(res.length + ' Treffer für ' + nr.num + '/' + nr.total, 'ok'); showCands(res); return; }
+      status('Nummer ' + nr.num + (nr.total ? '/' + nr.total : '') + ' erkannt (' + secs + ' s) – suche Karte …');
+      const res = await findByNumber(nr.num, nr.total, nameTxt, nr.promo);
+      if (res.length){ hit(); status(res.length + ' Treffer für ' + nr.num + (nr.total ? '/' + nr.total : ''), 'ok'); showCands(res); return; }
     }
-    const g = guessName(nameTxt);
-    if (g){
+    for (const g of guessNames(nameTxt)){
       let res = await searchName(g);
       if (nr) res = res.filter(c => normId(c.localId) === normId(nr.num)).concat(res.filter(c => normId(c.localId) !== normId(nr.num)));
       if (res.length){ hit(); status('Name „' + g + '“ erkannt – bitte die richtige Karte antippen.', 'ok'); showCands(res.slice(0, 24)); return; }
     }
-    status(quiet ? 'Suche Karte … ruhig halten, Nummer unten gut sichtbar.' : 'Nicht erkannt (' + secs + ' s). Gerader halten, näher ran, Licht an – oder unten von Hand suchen.', quiet ? '' : 'err');
+    lastSeen = (clean(nameTxt) + ' | ' + seen.replace(/\s+/g, ' ')).slice(0, 90);
+    status(quiet ? 'Suche Karte … ruhig halten, Nummer unten gut sichtbar.' : 'Nicht erkannt (' + secs + ' s). Gelesen: „' + lastSeen + '“. Gerader halten, näher ran, Licht an – oder unten von Hand suchen.', quiet ? '' : 'err');
   }catch(e){
     loadingOCR = false;
     status('Fehler: ' + e.message + '. Besteht eine Internetverbindung?', 'err');
@@ -633,7 +679,7 @@ $('manualForm').onsubmit = async e => {
   try{
     const nr = parseNumber(' ' + q), name = q.replace(/[A-Z]{0,3}\d{1,3}\s?\/\s?[A-Z]{0,3}\d{1,3}/i, '').trim();
     let res = [];
-    if (nr) res = await findByNumber(nr.num, nr.total, name);
+    if (nr) res = await findByNumber(nr.num, nr.total, name, nr.promo);
     if (!res.length && name){ res = await searchName(name); if (nr) res = res.filter(c => normId(c.localId) === normId(nr.num)); }
     if (res.length){ status(res.length + ' Treffer', 'ok'); showCands(res.slice(0, 40)); }
     else status('Keine Karte gefunden. Stimmt die Sprache in den Einstellungen?', 'err');
