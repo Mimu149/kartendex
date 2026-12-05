@@ -94,7 +94,7 @@ nav button.on svg{color:var(--red)}
     <input id="manualQ" placeholder="z. B. Pikachu 25/165" autocomplete="off">
     <button type="submit">Suchen</button>
   </form>
-  <p class="hint">Am zuverlässigsten ist die Nummer unten auf der Karte. Wenn mehrere Karten passen, tippst du einfach die richtige an.</p>
+  <p class="hint">Tipps: Karte flach auf den Tisch legen, Handy ruhig und gerade darüber halten (ca. 15 cm), Rahmen ausfüllen, Spiegelungen vermeiden. Entscheidend ist die Nummer unten (z. B. 025/165). Passen mehrere Karten, tippst du die richtige an.</p>
 </section>
 
 <!-- ================= TREFFER-SHEET ================= -->
@@ -308,13 +308,17 @@ function getWorkers(){
   return workersP;
 }
 let loadingOCR = false, lastSeen = '';
-function strip(src, sx, sy, sw, sh, outW, mode){
+function strip(src, sx, sy, sw, sh, outW, mode, ang){
   // mode: '' normal, 'inv' invertiert (helle Schrift auf dunkel), 'bin' Schwarz/Weiß (gegen Glanz/Holo)
   const c = document.createElement('canvas');
   c.width = outW; c.height = Math.max(1, Math.round(outW * sh / sw));
   const x = c.getContext('2d', {willReadFrequently:true});
   x.imageSmoothingQuality = 'high';
-  x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  const k = outW / sw;
+  x.translate(c.width / 2, c.height / 2); if (ang) x.rotate(ang * Math.PI / 180); x.scale(k, k);
+  x.drawImage(src, -(sx + sw / 2), -(sy + sh / 2));
+  x.setTransform(1, 0, 0, 1, 0, 0);
   const d = x.getImageData(0, 0, c.width, c.height), p = d.data, n = p.length / 4, hist = new Array(256).fill(0);
   let lo = 255, hi = 0;
   for (let i = 0; i < p.length; i += 4){ const g = (p[i]*.3 + p[i+1]*.59 + p[i+2]*.11) | 0; p[i] = g; hist[g]++; if (g < lo) lo = g; if (g > hi) hi = g; }
@@ -422,12 +426,13 @@ async function findByNumber(num, total, ocrName, promo){
 
 // ---------- Kamera ----------
 const video = $('video');
-let stream = null, track = null, torchOn = false, busy = false, autoTimer = null;
+let imgCap = null, stream = null, track = null, torchOn = false, busy = false, autoTimer = null;
 async function startCam(){
   try{
-    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:3840}, height:{ideal:2160}}, audio:false});
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:2560}, height:{ideal:1920}, aspectRatio:{ideal:4/3}}, audio:false});
     video.srcObject = stream; await video.play();
     track = stream.getVideoTracks()[0];
+    imgCap = ('ImageCapture' in window) ? new ImageCapture(track) : null;
     try{ await track.applyConstraints({advanced:[{focusMode:'continuous'}]}); }catch(e){}
     $('camOff').hidden = true; $('btnScan').disabled = false;
     $('btnTorch').hidden = !(track.getCapabilities && track.getCapabilities().torch);
@@ -438,37 +443,105 @@ async function startCam(){
   }
 }
 function stopCam(){ if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; } $('camOff').hidden = false; $('btnScan').disabled = true; $('autoScan').checked = false; clearTimeout(autoTimer); }
-function frameCrop(){
+// Rahmen relativ zum Videobild (0..1), mit 6 % Rand rundherum, damit nichts abgeschnitten wird
+const MARGIN = .06;
+function guideBox(){
   const vw = video.videoWidth, vh = video.videoHeight, R = video.getBoundingClientRect(), G = $('guide').getBoundingClientRect();
   const sc = Math.max(R.width / vw, R.height / vh), ox = (R.width - vw * sc) / 2, oy = (R.height - vh * sc) / 2;
-  const sx = (G.left - R.left - ox) / sc, sy = (G.top - R.top - oy) / sc, sw = G.width / sc, sh = G.height / sc;
-  const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
-  c.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const sw = G.width / sc, sh = G.height / sc, sx = (G.left - R.left - ox) / sc, sy = (G.top - R.top - oy) / sc;
+  return {x: (sx - sw * MARGIN) / vw, y: (sy - sh * MARGIN) / vh, w: sw * (1 + 2 * MARGIN) / vw, h: sh * (1 + 2 * MARGIN) / vh};
+}
+function cropTo(src, sw0, sh0, b){
+  const c = document.createElement('canvas');
+  c.width = Math.round(b.w * sw0); c.height = Math.round(b.h * sh0);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(src, b.x * sw0, b.y * sh0, b.w * sw0, b.h * sh0, 0, 0, c.width, c.height);
+  c.inner = MARGIN / (1 + 2 * MARGIN);
   return c;
+}
+const frameCrop = () => cropTo(video, video.videoWidth, video.videoHeight, guideBox());
+// Schärfe (Laplace-Varianz) des unteren Kartenbereichs
+function sharpness(c){
+  const t = document.createElement('canvas'); t.width = 320; t.height = 60;
+  const x = t.getContext('2d', {willReadFrequently:true});
+  x.drawImage(c, 0, c.height * .82, c.width, c.height * .16, 0, 0, 320, 60);
+  const p = x.getImageData(0, 0, 320, 60).data, g = i => p[i * 4] * .3 + p[i * 4 + 1] * .59 + p[i * 4 + 2] * .11;
+  let s = 0, s2 = 0, n = 0;
+  for (let y = 1; y < 59; y++) for (let xx = 1; xx < 319; xx++){ const i = y * 320 + xx, l = 4 * g(i) - g(i - 1) - g(i + 1) - g(i - 320) - g(i + 320); s += l; s2 += l * l; n++; }
+  return s2 / n - (s / n) ** 2;
+}
+async function sharpestFrame(k = 3){
+  let best = null, bs = -1;
+  for (let i = 0; i < k; i++){
+    const c = frameCrop(), s = sharpness(c);
+    if (s > bs){ bs = s; best = c; }
+    if (i < k - 1) await new Promise(r => setTimeout(r, 110));
+  }
+  return best;
+}
+// Echtes Foto in voller Auflösung (mit Autofokus) – viel schärfer als ein Videobild
+async function photoCrop(){
+  if (!imgCap) return null;
+  const b = guideBox(), vw = video.videoWidth, vh = video.videoHeight;
+  const blob = await Promise.race([imgCap.takePhoto(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500))]);
+  let src = await createImageBitmap(blob, {imageOrientation: 'from-image'});
+  let pw = src.width, ph = src.height;
+  if ((pw > ph) !== (vw > vh)){ // Foto ist gedreht -> ins Hochformat bringen
+    const r = document.createElement('canvas'); r.width = ph; r.height = pw;
+    const x = r.getContext('2d'); x.translate(ph, 0); x.rotate(Math.PI / 2); x.drawImage(src, 0, 0);
+    src = r; pw = r.width; ph = r.height;
+  }
+  // Video zeigt evtl. nur einen mittigen Ausschnitt des Fotos
+  const va = vw / vh, pa = pw / ph;
+  let fx = 0, fy = 0, fw = pw, fh = ph;
+  if (pa > va){ fw = ph * va; fx = (pw - fw) / 2; } else if (pa < va){ fh = pw / va; fy = (ph - fh) / 2; }
+  const c = document.createElement('canvas');
+  c.width = Math.round(b.w * fw); c.height = Math.round(b.h * fh);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(src, fx + b.x * fw, fy + b.y * fh, b.w * fw, b.h * fh, 0, 0, c.width, c.height);
+  c.inner = MARGIN / (1 + 2 * MARGIN);
+  // sehr große Fotos verkleinern (schneller, reicht locker)
+  if (c.width > 1600){ const s = document.createElement('canvas'); s.width = 1600; s.height = Math.round(1600 * c.height / c.width); s.getContext('2d').drawImage(c, 0, 0, s.width, s.height); s.inner = c.inner; return s; }
+  return c;
+}
+async function tapScan(){
+  if (!stream || busy) return;
+  status('Foto wird gemacht …');
+  let c = null;
+  try{ c = await photoCrop(); }catch(e){ c = null; }
+  if (c && await recognize(c, false, true)) return;
+  await recognize(await sharpestFrame(4), false);
 }
 function status(t, cls){ const s = $('status'); s.textContent = t; s.className = 'status' + (cls ? ' ' + cls : ''); }
 
-async function recognize(card, quiet){
-  if (busy) return; busy = true; $('cam').classList.add('busy'); $('btnScan').disabled = true;
-  const t0 = performance.now();
+let autoIter = 0;
+async function recognize(card, quiet, silentFail){
+  if (busy) return false; busy = true; $('cam').classList.add('busy'); $('btnScan').disabled = true;
+  const t0 = performance.now(); let okRet = false;
   try{
     loadingOCR = true;
     const [wNum, wName] = await getWorkers();
     loadingOCR = false;
     if (!quiet) status('Lese Karte …');
-    const W = card.width, H = card.height;
-    const bot = (y, hh, mode) => strip(card, 0, H * y, W, H * hh, 1400, mode);
-    // 1. Durchgang: Nummer + Name gleichzeitig
-    const [rn, rm] = await Promise.all([wNum.recognize(bot(.875, .115, '')), wName.recognize(strip(card, W * .02, H * .02, W * .96, H * .09, 900, ''))]);
-    let nr = parseNumber(rn.data.text), nameTxt = rm.data.text, seen = rn.data.text;
-    // 2. Durchgang: Schwarz/Weiß + invertiert (Holo, Full-Art, Glanz)
-    if (!nr){
-      const r2 = await Promise.all([wNum.recognize(bot(.875, .115, 'bin')), wName.recognize(bot(.875, .115, 'inv'))]);
-      for (const r of r2){ seen += ' ' + r.data.text; nr = nr || parseNumber(r.data.text); }
+    const W = card.width, H = card.height, a = card.inner || 0;
+    const X = v => (a + v * (1 - 2 * a)) * W, Y = v => (a + v * (1 - 2 * a)) * H;
+    const reg = (x0, y0, x1, y1, outW, mode, ang) => strip(card, X(x0), Y(y0), X(x1) - X(x0), Y(y1) - Y(y0), outW, mode, ang);
+    // Auto-Scan probiert pro Durchgang einen anderen Winkel, Antippen alle
+    const angles = quiet ? [[0, 3, -3][autoIter++ % 3]] : [0, 3, -3];
+    let nr = null, nameTxt = '', seen = '';
+    for (const ang of angles){
+      // Nummer (unten) und Name (oben) gleichzeitig
+      const [rn, rm] = await Promise.all([wNum.recognize(reg(0, .865, 1, 1.0, 1500, '', ang)), wName.recognize(reg(.02, .015, .98, .11, 900, '', ang))]);
+      seen += ' ' + rn.data.text; if (!clean(nameTxt)) nameTxt = rm.data.text;
+      nr = parseNumber(rn.data.text);
+      if (!nr){ // Schwarz/Weiß + invertiert (Holo, Full-Art, Glanz)
+        const r2 = await Promise.all([wNum.recognize(reg(0, .865, 1, 1.0, 1500, 'bin', ang)), wName.recognize(reg(0, .865, 1, 1.0, 1500, 'inv', ang))]);
+        for (const r of r2){ seen += ' ' + r.data.text; nr = nr || parseNumber(r.data.text); }
+      }
+      if (nr) break;
     }
-    // 3. Durchgang: größerer Bereich, falls die Karte nicht genau im Rahmen sitzt
-    if (!nr){
-      const r3 = await Promise.all([wNum.recognize(bot(.78, .22, '')), wName.recognize(bot(.78, .22, 'bin'))]);
+    if (!nr && !quiet){ // größerer Bereich, falls die Karte nicht genau im Rahmen sitzt
+      const r3 = await Promise.all([wNum.recognize(strip(card, 0, H * .74, W, H * .26, 1700, '')), wName.recognize(strip(card, 0, H * .74, W, H * .26, 1700, 'bin'))]);
       for (const r of r3){ seen += ' ' + r.data.text; nr = nr || parseNumber(r.data.text); }
     }
     if (!clean(nameTxt) && !quiet) nameTxt = (await wName.recognize(strip(card, 0, 0, W, H * .16, 1100, 'bin'))).data.text;
@@ -476,21 +549,24 @@ async function recognize(card, quiet){
     if (nr){
       status('Nummer ' + nr.num + (nr.total ? '/' + nr.total : '') + ' erkannt (' + secs + ' s) – suche Karte …');
       const res = await findByNumber(nr.num, nr.total, nameTxt, nr.promo);
-      if (res.length){ hit(); status(res.length + ' Treffer für ' + nr.num + (nr.total ? '/' + nr.total : ''), 'ok'); showCands(res); return; }
+      if (res.length){ hit(); okRet = true; status(res.length + ' Treffer für ' + nr.num + (nr.total ? '/' + nr.total : ''), 'ok'); showCands(res); return true; }
     }
     for (const g of guessNames(nameTxt)){
       let res = await searchName(g);
       if (nr) res = res.filter(c => normId(c.localId) === normId(nr.num)).concat(res.filter(c => normId(c.localId) !== normId(nr.num)));
-      if (res.length){ hit(); status('Name „' + g + '“ erkannt – bitte die richtige Karte antippen.', 'ok'); showCands(res.slice(0, 24)); return; }
+      if (res.length){ hit(); status('Name „' + g + '“ erkannt – bitte die richtige Karte antippen.', 'ok'); okRet = true; showCands(res.slice(0, 24)); return true; }
     }
     lastSeen = (clean(nameTxt) + ' | ' + seen.replace(/\s+/g, ' ')).slice(0, 90);
+    if (silentFail) return false;
     status(quiet ? 'Suche Karte … ruhig halten, Nummer unten gut sichtbar.' : 'Nicht erkannt (' + secs + ' s). Gelesen: „' + lastSeen + '“. Gerader halten, näher ran, Licht an – oder unten von Hand suchen.', quiet ? '' : 'err');
   }catch(e){
     loadingOCR = false;
     status('Fehler: ' + e.message + '. Besteht eine Internetverbindung?', 'err');
+    return false;
   }finally{
     busy = false; $('cam').classList.remove('busy'); $('btnScan').disabled = !stream;
   }
+  return false;
 }
 function hit(){ $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 900); stopAuto(); if (navigator.vibrate) navigator.vibrate(30); }
 function stopAuto(){ $('autoScan').checked = false; clearTimeout(autoTimer); }
@@ -498,8 +574,8 @@ function autoLoop(){
   clearTimeout(autoTimer);
   if (!$('autoScan').checked || !stream) return;
   const go = async () => {
-    if ($('autoScan').checked && stream && !busy && !$('sheet').classList.contains('on')) await recognize(frameCrop(), true);
-    if ($('autoScan').checked) autoTimer = setTimeout(go, 400);
+    if ($('autoScan').checked && stream && !busy && !$('sheet').classList.contains('on')) await recognize(await sharpestFrame(3), true);
+    if ($('autoScan').checked) autoTimer = setTimeout(go, 150);
   };
   autoTimer = setTimeout(go, 300);
 }
@@ -653,13 +729,13 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   window.scrollTo(0, 0);
 });
 $('btnCam').onclick = startCam;
-$('btnScan').onclick = () => recognize(frameCrop());
+$('btnScan').onclick = tapScan;
 $('btnTorch').onclick = async () => { torchOn = !torchOn; try{ await track.applyConstraints({advanced:[{torch: torchOn}]}); $('btnTorch').textContent = torchOn ? 'Licht aus' : 'Licht an'; }catch(e){} };
 $('autoScan').onchange = async e => {
   clearTimeout(autoTimer);
   if (e.target.checked){ if (!stream) await startCam(); status('Auto-Scan läuft – Karte ruhig in den Rahmen halten.'); autoLoop(); }
 };
-$('video').addEventListener('click', () => { if (stream) recognize(frameCrop()); });
+$('cam').addEventListener('click', e => { if (!e.target.closest('#camOff')) tapScan(); });
 $('btnPhoto').onclick = () => $('photoIn').click();
 $('photoIn').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
