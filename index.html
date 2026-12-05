@@ -548,21 +548,29 @@ $('btnRefresh').onclick = async () => {
 };
 $('btnExport').onclick = () => {
   const blob = new Blob([JSON.stringify({app:'KartenDex', v:1, date:new Date().toISOString(), coll}, null, 1)], {type:'application/json'});
+  if (window.Capacitor){ // In der APK: Backup in die Zwischenablage kopieren
+    blob.text().then(t => navigator.clipboard.writeText(t)).then(() => { $('collStatus').textContent = 'Backup in die Zwischenablage kopiert – füge es z. B. in eine Notiz oder Mail ein.'; }, () => { $('collStatus').textContent = 'Kopieren hat nicht geklappt.'; });
+    return;
+  }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'kartendex-backup.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 };
-$('btnImport').onclick = () => $('importIn').click();
-$('importIn').onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
+$('btnImport').onclick = async () => {
+  if (window.Capacitor){
+    try{ const t = await navigator.clipboard.readText(); const f = new File([t], 'b.json'); await importFile(f); return; }catch(e){}
+  }
+  $('importIn').click();
+};
+$('importIn').onchange = async e => { const f = e.target.files[0]; if (f) await importFile(f); e.target.value = ''; };
+async function importFile(f){
   try{
     const j = JSON.parse(await f.text()), l = Array.isArray(j) ? j : j.coll;
     if (!Array.isArray(l)) throw 0;
     let n = 0;
     for (const i of l){ if (!i || !i.id) continue; const ex = coll.find(x => x.id === i.id && x.variant === i.variant); if (ex) ex.qty = Math.max(ex.qty, i.qty || 1); else { coll.push({...i, qty: i.qty || 1}); n++; } }
     saveColl(); $('collStatus').textContent = n + ' Einträge aus dem Backup übernommen.';
-  }catch(err){ $('collStatus').textContent = 'Das ist keine gültige KartenDex-Backup-Datei.'; }
-  e.target.value = '';
-};
+  }catch(err){ $('collStatus').textContent = 'Das ist kein gültiges KartenDex-Backup.'; }
+}
 
 // ---------- Einstellungen ----------
 for (const k of ['lang', 'pmode', 'eurDkk', 'usdEur']){
