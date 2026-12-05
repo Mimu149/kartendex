@@ -54,6 +54,7 @@ nav button.on svg{color:var(--red)}
 .guide .n{top:2%;height:10%}.guide .b{bottom:1.5%;height:11%}
 .guide em{position:absolute;left:0;right:0;font-style:normal;text-align:center;font-size:12px;color:var(--gold)}
 .guide .n+em{top:13%}.guide .b+em{bottom:13%}
+.camoff[hidden]{display:none}
 .camoff{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:var(--mut)}
 .scan-line{position:absolute;left:0;right:0;height:3px;background:var(--red);box-shadow:0 0 12px var(--red);top:0;display:none;animation:sweep 1.4s ease-in-out infinite alternate}
 .busy .scan-line{display:block}
@@ -292,15 +293,21 @@ const defVariant = c => c.variants?.normal === false ? (c.variants?.holo ? 'holo
 const img = (base, q) => base ? base + '/' + q + '.webp' : '';
 
 // ---------- Texterkennung ----------
-let worker = null;
-async function getWorker(){
-  if (worker) return worker;
-  status('Texterkennung wird geladen (nur beim ersten Mal, ca. 10 MB) …');
-  worker = await Tesseract.createWorker('eng', 1, {
-    logger: m => { if (m.status && m.progress != null && m.status.includes('load')) status('Lade Texterkennung … ' + Math.round(m.progress * 100) + ' %'); }
-  });
-  return worker;
+// Zwei Worker parallel (Nummer + Name), schnelles Sprachmodell, beim Start vorgeladen
+let workersP = null;
+function getWorkers(){
+  if (workersP) return workersP;
+  const opt = {langPath: 'https://tessdata.projectnaptha.com/4.0.0_fast', logger: m => {
+    if (loadingOCR && m.status && m.progress != null && /load/.test(m.status)) status('Lade Texterkennung (nur beim 1. Mal) … ' + Math.round(m.progress * 100) + ' %');
+  }};
+  workersP = Promise.all([Tesseract.createWorker('eng', 1, opt), Tesseract.createWorker('eng', 1, opt)]).then(async ws => {
+    await ws[0].setParameters({tessedit_pageseg_mode: '6'});
+    await ws[1].setParameters({tessedit_pageseg_mode: '6'});
+    return ws;
+  }).catch(e => { workersP = null; throw e; });
+  return workersP;
 }
+let loadingOCR = false;
 function strip(src, sx, sy, sw, sh, outW, invert){
   const c = document.createElement('canvas');
   c.width = outW; c.height = Math.round(outW * sh / sw);
@@ -386,12 +393,13 @@ async function startCam(){
     try{ await track.applyConstraints({advanced:[{focusMode:'continuous'}]}); }catch(e){}
     $('camOff').hidden = true; $('btnScan').disabled = false;
     $('btnTorch').hidden = !(track.getCapabilities && track.getCapabilities().torch);
-    status('Karte in den Rahmen halten und „Karte scannen“ tippen.');
+    status('Karte in den Rahmen halten und „Karte scannen“ (oder aufs Bild) tippen.');
+    getWorkers().catch(() => {});
   }catch(e){
     status('Kamera nicht verfügbar. Erlaube den Kamerazugriff oder nutze „Foto aufnehmen“.', 'err');
   }
 }
-function stopCam(){ if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; } $('camOff').hidden = false; $('btnScan').disabled = true; $('autoScan').checked = false; clearInterval(autoTimer); }
+function stopCam(){ if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; } $('camOff').hidden = false; $('btnScan').disabled = true; $('autoScan').checked = false; clearTimeout(autoTimer); }
 function frameCrop(){
   const vw = video.videoWidth, vh = video.videoHeight, R = video.getBoundingClientRect(), G = $('guide').getBoundingClientRect();
   const sc = Math.max(R.width / vw, R.height / vh), ox = (R.width - vw * sc) / 2, oy = (R.height - vh * sc) / 2;
@@ -404,42 +412,51 @@ function status(t, cls){ const s = $('status'); s.textContent = t; s.className =
 
 async function recognize(card, quiet){
   if (busy) return; busy = true; $('cam').classList.add('busy'); $('btnScan').disabled = true;
+  const t0 = performance.now();
   try{
-    const w = await getWorker();
+    loadingOCR = true;
+    const [wNum, wName] = await getWorkers();
+    loadingOCR = false;
     if (!quiet) status('Lese Karte …');
     const W = card.width, H = card.height;
-    let nameTxt = '', nr = null;
-    for (const inv of [false, true]){
-      const nb = strip(card, 0, H * .865, W, H * .13, 1800, inv);
-      const t = (await w.recognize(nb)).data.text;
-      nr = parseNumber(t); if (nr) break;
-    }
-    const ns = strip(card, W * .02, H * .015, W * .96, H * .11, 1400, false);
-    nameTxt = (await w.recognize(ns)).data.text;
-    if (!nr){ // zweiter Versuch: ganze Karte
-      const full = strip(card, 0, 0, W, H, 1500, false);
-      const t = (await w.recognize(full)).data.text;
-      nr = parseNumber(t); if (!nameTxt.trim()) nameTxt = t.split('\n')[0] || '';
-    }
+    // Nummer (unten) und Name (oben) gleichzeitig lesen
+    const nb = strip(card, 0, H * .875, W, H * .115, 1300, false);
+    const ns = strip(card, W * .02, H * .02, W * .96, H * .09, 900, false);
+    const [rn, rm] = await Promise.all([wNum.recognize(nb), wName.recognize(ns)]);
+    let nr = parseNumber(rn.data.text), nameTxt = rm.data.text;
+    if (!nr) nr = parseNumber((await wNum.recognize(strip(card, 0, H * .875, W, H * .115, 1300, true))).data.text);
+    if (!nr && !quiet) nr = parseNumber((await wNum.recognize(strip(card, 0, H * .5, W, H * .5, 1300, false))).data.text);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1).replace('.', ',');
     if (nr){
-      status('Nummer ' + nr.num + '/' + nr.total + ' erkannt – suche Karte …');
+      status('Nummer ' + nr.num + '/' + nr.total + ' erkannt (' + secs + ' s) – suche Karte …');
       const res = await findByNumber(nr.num, nr.total, nameTxt);
-      if (res.length){ $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 900); stopAuto(); status(res.length + ' Treffer für ' + nr.num + '/' + nr.total, 'ok'); showCands(res); return; }
+      if (res.length){ hit(); status(res.length + ' Treffer für ' + nr.num + '/' + nr.total, 'ok'); showCands(res); return; }
     }
     const g = guessName(nameTxt);
     if (g){
       let res = await searchName(g);
       if (nr) res = res.filter(c => normId(c.localId) === normId(nr.num)).concat(res.filter(c => normId(c.localId) !== normId(nr.num)));
-      if (res.length){ stopAuto(); status('Name „' + g + '“ erkannt – bitte die richtige Karte antippen.', 'ok'); showCands(res.slice(0, 24)); return; }
+      if (res.length){ hit(); status('Name „' + g + '“ erkannt – bitte die richtige Karte antippen.', 'ok'); showCands(res.slice(0, 24)); return; }
     }
-    if (!quiet) status('Nicht erkannt. Gerader halten, näher ran, Licht an – oder unten von Hand suchen.', 'err');
+    status(quiet ? 'Suche Karte … ruhig halten, Nummer unten gut sichtbar.' : 'Nicht erkannt (' + secs + ' s). Gerader halten, näher ran, Licht an – oder unten von Hand suchen.', quiet ? '' : 'err');
   }catch(e){
+    loadingOCR = false;
     status('Fehler: ' + e.message + '. Besteht eine Internetverbindung?', 'err');
   }finally{
     busy = false; $('cam').classList.remove('busy'); $('btnScan').disabled = !stream;
   }
 }
-function stopAuto(){ $('autoScan').checked = false; clearInterval(autoTimer); }
+function hit(){ $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 900); stopAuto(); if (navigator.vibrate) navigator.vibrate(30); }
+function stopAuto(){ $('autoScan').checked = false; clearTimeout(autoTimer); }
+function autoLoop(){
+  clearTimeout(autoTimer);
+  if (!$('autoScan').checked || !stream) return;
+  const go = async () => {
+    if ($('autoScan').checked && stream && !busy && !$('sheet').classList.contains('on')) await recognize(frameCrop(), true);
+    if ($('autoScan').checked) autoTimer = setTimeout(go, 400);
+  };
+  autoTimer = setTimeout(go, 300);
+}
 
 // ---------- Treffer anzeigen ----------
 let cands = [], cur = null;
@@ -592,10 +609,11 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 $('btnCam').onclick = startCam;
 $('btnScan').onclick = () => recognize(frameCrop());
 $('btnTorch').onclick = async () => { torchOn = !torchOn; try{ await track.applyConstraints({advanced:[{torch: torchOn}]}); $('btnTorch').textContent = torchOn ? 'Licht aus' : 'Licht an'; }catch(e){} };
-$('autoScan').onchange = e => {
-  clearInterval(autoTimer);
-  if (e.target.checked){ if (!stream){ startCam(); } autoTimer = setInterval(() => { if (stream && !busy && !$('sheet').classList.contains('on')) recognize(frameCrop(), true); }, 2500); status('Auto-Scan läuft – Karte ruhig in den Rahmen halten.'); }
+$('autoScan').onchange = async e => {
+  clearTimeout(autoTimer);
+  if (e.target.checked){ if (!stream) await startCam(); status('Auto-Scan läuft – Karte ruhig in den Rahmen halten.'); autoLoop(); }
 };
+$('video').addEventListener('click', () => { if (stream) recognize(frameCrop()); });
 $('btnPhoto').onclick = () => $('photoIn').click();
 $('photoIn').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -624,6 +642,8 @@ $('manualForm').onsubmit = async e => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
 
 render();
+window.kdScan = c => recognize(c); // zum Testen
+setTimeout(() => { getWorkers().catch(() => {}); getSets(S.lang).catch(() => {}); }, 800); // vorladen
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
